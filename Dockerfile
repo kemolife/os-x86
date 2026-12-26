@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y \
     dosfstools \
     mtools \
     curl \
+    python3 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/opt/rustup \
@@ -23,9 +24,13 @@ ENV RUSTUP_HOME=/opt/rustup \
     PATH=/opt/cargo/bin:$PATH
 
 RUN curl https://sh.rustup.rs -sSf | sh -s -- -y \
-    --default-toolchain nightly \
+    --default-toolchain none \
     --profile minimal \
-    --no-modify-path \
-    && rustup component add rust-src --toolchain nightly
+    --no-modify-path
+
+# Install the exact nightly that the Makefile will use.
+WORKDIR /opt/toolchain
+COPY rust-toolchain.toml .
+RUN rustup toolchain install
 
 WORKDIR /os

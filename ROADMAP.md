@@ -1,20 +1,23 @@
 # Roadmap
 
-Each stage builds on the previous. Complete in order.
+Each stage builds on the previous one.
+
+This project is finished. Rows marked "not planned" are ideas that were left out.
+Work continues in [os-x86_64](https://github.com/kemolife/os-x86_64).
 
 ---
 
-## Stage 0 — Boot (current gaps)
+## Stage 0 — Boot
 
-| Feature | Why |
-|---------|-----|
-| BIOS E820 memory map | Detect actual usable RAM before kernel starts; required for proper PMM |
-| Multiboot header | Let GRUB load the kernel instead of custom bootloader; standard, debuggable |
-| Higher-half kernel | Map kernel to `0xC0000000` virtual; separates kernel/user address space cleanly |
+| Feature | Why | Status |
+|---------|-----|--------|
+| BIOS E820 memory map | Detect actual usable RAM before kernel starts; required for proper PMM | ✓ |
+| Multiboot header | Let GRUB load the kernel instead of custom bootloader; standard, debuggable | not planned |
+| Higher-half kernel | Map kernel to `0xC0000000` virtual; separates kernel/user address space cleanly | not planned |
 
 ---
 
-## Stage 1 — Memory Management ✓ (mostly done)
+## Stage 1 — Memory Management
 
 Prerequisite for everything else.
 
@@ -25,12 +28,13 @@ Prerequisite for everything else.
 | Paging | Page dir + tables, identity-map low 16MB, enable `CR0.PG` (`src/mm/paging.rs`) | ✓ |
 | Page fault handler | ISR14 reports the fault address (`CR2`) to VGA + serial | ✓ |
 | Kernel heap | First-fit free list with coalescing + `#[global_allocator]` so `alloc::{Box,Vec}` work (`src/mm/heap.rs`) | ✓ |
-| Virtual memory areas | Track kernel memory regions (code, heap, stack) — needed before user space | todo |
-| On-demand mapping | Map a frame to a virtual address on page fault instead of looping; grow the heap past 16MB | todo |
+| Virtual memory areas | Track kernel memory regions (code, heap, stack) — needed before user space | not planned |
+| On-demand mapping | A page fault between 16MB and 32MB maps a new frame (`paging::handle_fault`) | ✓ |
+| Growing heap | Grow the heap past its fixed 1MB | not planned |
 
 ---
 
-## Stage 2 — Multitasking (in progress)
+## Stage 2 — Multitasking
 
 | Feature | Details | Status |
 |---------|---------|--------|
@@ -38,54 +42,56 @@ Prerequisite for everything else.
 | Context switch | `cpu/switch.asm` `switch_context` — pushf/pusha, swap ESP, popa/popf/ret | ✓ |
 | Round-robin scheduler | `schedule()` picks next Ready task; `spawn(entry)` builds a bootstrap stack frame; threads end via a `task_exit` trampoline | ✓ |
 | Timer preemption | IRQ0 (`timer_tick`) calls `schedule()` once enabled | ✓ |
-| Kernel threads | Two demo threads interleave under preemption, then exit cleanly | ✓ |
-| TSS (Task State Segment) | Needed for ring 0/3 switches (Stage 4). Not required for ring-0 threads | todo |
-| `sleep(ms)` | Block a thread for N ms using PIT tick count (needs a blocked state) | todo |
+| Kernel threads | `spawn(entry)` starts one; the idle task and the `run` launcher use it | ✓ |
+| TSS (Task State Segment) | Gives the CPU a kernel stack when it leaves ring 3 (`kcore/src/cpu/gdt.rs`) | ✓ |
+| `sleep(ms)` | Block a task for N ms using the PIT tick count; also a syscall | ✓ |
 
 ---
 
-## Stage 3 — Storage (in progress)
+## Stage 3 — Storage
 
 | Feature | Details | Status |
 |---------|---------|--------|
-| ATA/IDE PIO driver | LBA28 sector reads via ports `0x1F0`–`0x1F7`; floating-bus/timeout guard so a diskless boot doesn't hang (`src/drivers/ata.rs`) | ✓ (read) |
+| ATA/IDE PIO driver | LBA28 sector reads via ports `0x1F0`–`0x1F7`; floating-bus/timeout guard so a diskless boot doesn't hang (`src/drivers/ata.rs`) | ✓ |
 | ATA writes | LBA28 polled sector writes + cache flush (`write_sectors`) | ✓ |
 | FAT12 write | Allocate clusters, write data + FAT chain + dir entry (`write_file`); shell `save` | ✓ |
-| IRQ-driven transfers | Currently polled | todo |
+| IRQ-driven transfers | Currently polled | not planned |
 | FAT12 read | Parse BPB + root dir + FAT chains; `read_file(8.3 name)` (`src/fs/fat12.rs`) | ✓ |
-| Partition table parsing | Read MBR partition table to find a FAT partition | todo |
-| FAT12/16 writes + readdir | create/append files, list directories | todo |
-| VFS layer | Unified interface over storage drivers. `vfs_open()`, `vfs_read()`, `vfs_write()` | todo |
+| Partition table parsing | Read MBR partition table to find a FAT partition | not planned |
+| FAT12 list, overwrite, delete | `read_dir`, `write_file`, `remove_file`; shell `ls`, `save`, `rm` | ✓ |
+| FAT16, subdirectories, append | | not planned |
+| VFS layer | Unified interface over storage drivers. `vfs_open()`, `vfs_read()`, `vfs_write()` | not planned |
 
 ---
 
-## Stage 4 — User Space (in progress)
+## Stage 4 — User Space
 
 | Feature | Details | Status |
 |---------|---------|--------|
 | Ring 3 privilege | User code/data GDT descriptors (DPL 3) + TSS; `enter_user_mode` iret into ring 3 (`src/cpu/gdt.rs`) | ✓ |
-| Syscall interface | `int 0x80` gate (DPL 3) + dispatch: `sys_write`, `sys_exit` (`src/syscall`) | ✓ |
+| Syscall interface | `int 0x80` gate (DPL 3) + dispatch: write, exit, getpid, yield, sleep (`src/syscall`) | ✓ |
 | ELF loader | Parse ELF32, load PT_LOAD segments, enter ring 3 at the entry; loads INIT.ELF off the FAT12 disk (`src/fs/elf.rs`, `user/program.asm`) | ✓ |
 | Per-process page tables | Each program has its own address space (own CR3 + kernel stack); kernel is supervisor-only. Real isolation. | ✓ |
 | Task reaping | Free a finished task's kernel stack, page tables, frames, and directory | ✓ |
-| `fork` / `exec` | Clone address space; replace image with an ELF | todo |
+| `fork` / `exec` | Clone address space; replace image with an ELF | not planned |
 
 ---
 
 ## Stage 5 — Shell & Drivers
 
-| Feature | Details |
-|---------|---------|
-| Lowercase keyboard | Track shift/caps lock state in keyboard driver. Currently only uppercase |
-| PS/2 mouse | IRQ12. Read 3-byte packets from port `0x60`. Report `(dx, dy, buttons)` |
-| Full shell | Command history (up/down), tab completion, pipes (`|`), redirection (`>`) |
-| PC speaker | IRQ, PIT channel 2. `beep(freq, duration)` |
-| RTC (real-time clock) | IRQ8. Read date/time from CMOS. `time` shell command |
-| Serial as second console | Accept commands over COM1, not just echo |
+| Feature | Details | Status |
+|---------|---------|--------|
+| Lowercase keyboard | Shift switches between two layouts. Caps Lock is ignored | ✓ |
+| PS/2 mouse | IRQ12. Read 3-byte packets from port `0x60`. Report `(dx, dy, buttons)` | not planned |
+| Kernel shell | Commands and history (up/down) | ✓ |
+| Full shell | Tab completion, pipes, redirection (`>`) | not planned |
+| PC speaker | IRQ, PIT channel 2. `beep(freq, duration)` | not planned |
+| RTC (real-time clock) | IRQ8. Read date/time from CMOS. `time` shell command | not planned |
+| Serial as second console | Accept commands over COM1, not just echo | not planned |
 
 ---
 
-## Stage 6 — Advanced (long-term)
+## Stage 6 — Advanced (not planned)
 
 | Feature | Notes |
 |---------|-------|

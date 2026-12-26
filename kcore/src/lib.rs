@@ -36,10 +36,9 @@ unsafe impl GlobalAlloc for KernelAlloc {
 static ALLOCATOR: KernelAlloc = KernelAlloc;
 
 #[panic_handler]
-fn panic(_info: &core::panic::PanicInfo) -> ! {
-    loop {
-        unsafe {
-            core::arch::asm!("hlt", options(nostack, nomem));
-        }
-    }
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    // Mask interrupts first: no other task may run on a broken kernel.
+    unsafe { core::arch::asm!("cli", options(nostack)) };
+    kprintf!("\nKERNEL PANIC: {}\n", info);
+    cpu::interrupts::halt_forever()
 }

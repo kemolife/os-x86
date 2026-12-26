@@ -1,6 +1,7 @@
 //! Minimal round-robin scheduler for the microkernel demo. Reuses the shared
 //! `switch_context` (cpu/switch.asm). Tasks block/unblock for IPC.
 
+use kcore::cpu::interrupts::without_interrupts;
 use kcore::mm::heap::kmalloc;
 
 pub const MAX: usize = 4;
@@ -29,12 +30,13 @@ extern "C" {
 }
 
 extern "C" fn task_exit() {
-    unsafe {
+    without_interrupts(|| unsafe {
         TS[CUR].state = State::Unused;
+        crate::ipc::task_exited(CUR);
         loop {
             schedule();
         }
-    }
+    })
 }
 
 pub unsafe fn init() {
@@ -43,8 +45,16 @@ pub unsafe fn init() {
     CUR = 0;
 }
 
-pub unsafe fn spawn(entry: extern "C" fn()) -> usize {
+/// Create a task and return its index, or `None` if the task table or the heap
+/// is full.
+pub unsafe fn spawn(entry: extern "C" fn()) -> Option<usize> {
+    if N >= MAX {
+        return None;
+    }
     let stack = kmalloc(STACK) as u32;
+    if stack == 0 {
+        return None;
+    }
     let mut sp = (stack + STACK as u32) as *mut u32;
     sp = sp.offset(-1);
     *sp = task_exit as *const () as u32;
@@ -59,13 +69,20 @@ pub unsafe fn spawn(entry: extern "C" fn()) -> usize {
     let slot = N;
     TS[slot] = Task { esp: sp as u32, state: State::Ready };
     N += 1;
-    slot
+    Some(slot)
 }
 
 pub unsafe fn current() -> usize {
     CUR
 }
 
+/// Does task `i` exist, and has it not exited?
+pub unsafe fn alive(i: usize) -> bool {
+    i < N && TS[i].state != State::Unused
+}
+
+/// Block until `unblock`. Call with interrupts off, and re-check the awaited
+/// condition afterwards.
 pub unsafe fn block_current() {
     TS[CUR].state = State::Blocked;
     schedule();

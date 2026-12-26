@@ -8,6 +8,7 @@
 //! for any normal Rust type. Allocations requesting an alignment greater than
 //! 16 are not supported.
 
+use crate::cpu::interrupts::without_interrupts;
 use crate::mm::pmm;
 
 #[repr(C, align(16))]
@@ -35,7 +36,14 @@ pub unsafe fn init() {
     HEAD = base;
 }
 
+/// Allocate `size` bytes, or return null if no block is large enough. The timer
+/// can switch tasks at any point, so the free list is only touched with
+/// interrupts off.
 pub unsafe fn kmalloc(size: usize) -> *mut u8 {
+    without_interrupts(|| alloc_block(size))
+}
+
+unsafe fn alloc_block(size: usize) -> *mut u8 {
     let need = align_up(size.max(1), 16);
     let mut cur = HEAD;
     while !cur.is_null() {
@@ -62,8 +70,10 @@ pub unsafe fn kfree(ptr: *mut u8) {
         return;
     }
     let b = ((ptr as usize) - HEADER) as *mut Block;
-    (*b).free = true;
-    coalesce();
+    without_interrupts(|| {
+        (*b).free = true;
+        coalesce();
+    });
 }
 
 /// Merge each free block with a free successor (one full pass, repeated where

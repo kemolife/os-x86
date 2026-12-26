@@ -64,27 +64,15 @@ cluster = if cluster & 1 == 1 { raw >> 4 } else { raw & 0xFFF };
 
 ## How to test it
 
-Create a FAT12 image with a file, attach it as the primary IDE disk (`if=ide`),
-and force floppy boot (the FAT image has its own boot signature, so without
-`-boot a` the BIOS would try to boot *it*):
-
 ```bash
-docker run --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 bash -c '
-  make mono >/dev/null 2>&1
-  dd if=/dev/zero of=/tmp/fat.img bs=512 count=2880 2>/dev/null
-  mkfs.fat -F 12 /tmp/fat.img >/dev/null 2>&1
-  printf "Hello from FAT12 filesystem!" > /tmp/h.txt
-  mcopy -i /tmp/fat.img /tmp/h.txt ::HELLO.TXT
-  timeout 6 qemu-system-i386 -m 128 -boot a \
-    -drive file=os-image-mono.bin,format=raw,if=floppy -drive file=/tmp/fat.img,format=raw,if=ide \
-    -nographic -serial file:/tmp/r.log -monitor null 2>/dev/null || true
-  tr -d "\000" < /tmp/r.log | grep "fs: HELLO"'
+docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 make run-mono
 ```
 
-Expected:
+This attaches `fat.img`, a FAT12 disk made with `mkfs.fat` and `mcopy`:
 
 ```
-fs: HELLO.TXT = Hello from FAT12 filesystem!
+> cat hello.txt
+Hello from FAT12!
 ```
 
 **What it means:** the kernel parsed the FAT12 BPB, found the `HELLO.TXT`
@@ -93,16 +81,22 @@ bytes off the disk — a real "open a file by name" end to end.
 
 ## Writing files
 
-`write_file(name, data, len)` is the write path (shell command `save <file>`):
+`write_file(name, data)` is the write path (shell command `save <file>`):
 
-1. Read the BPB; load the FAT into memory.
+1. Read the BPB; load the FAT and the root directory into memory. Pick the
+   directory entry: the existing one if the name is already there, else a free
+   slot. If the root directory is full, stop before writing anything.
 2. Scan the FAT for enough free clusters (entry value 0).
 3. Write the data into those clusters (zero-padding the last) via
    `ata::write_sectors`.
 4. Link the clusters into a chain (last entry = `0xFFF`) and write every FAT
    copy back to disk.
-5. Write a directory entry (name, attribute, first cluster, size) into the first
-   free root-dir slot.
+5. Write the directory entry (name, attribute, first cluster, size).
+6. If the file existed, free its old clusters. This comes last, so a failed write
+   leaves the old version readable.
+
+`remove_file(name)` (shell command `rm <file>`) marks the directory entry as
+deleted (`0xE5`) and frees the clusters.
 
 After `save notes.txt` in the shell, host `mtools` on the same disk image sees
 and reads it:
@@ -114,5 +108,5 @@ saved by the os-x86 shell
 ```
 
 That cross-check (an independent FAT implementation reads what we wrote) proves
-the write actually hit the disk, not just a cache. Not yet supported: overwrite,
-delete, and subdirectories.
+the write actually hit the disk, not just a cache. Not yet supported:
+subdirectories.

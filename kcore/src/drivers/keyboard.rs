@@ -22,7 +22,8 @@ const DOWN: u8 = 0x50;
 
 const HIST_MAX: usize = 16;
 
-// Unshifted (lowercase) layout.
+// Unshifted (lowercase) layout. No key gives `?` without Shift, so here `?`
+// marks keys that type nothing (Esc, Tab, Ctrl, Alt).
 static SC_ASCII: [u8; 58] = [
     b'?', b'?', b'1', b'2', b'3', b'4', b'5', b'6',
     b'7', b'8', b'9', b'0', b'-', b'=', b'?', b'?',
@@ -46,7 +47,8 @@ static SC_ASCII_SHIFT: [u8; 58] = [
     b'?', b' ',
 ];
 
-static mut KEY_BUFFER: [u8; 256] = [0u8; 256];
+const LINE_MAX: usize = 255; // characters, plus the terminating NUL
+static mut KEY_BUFFER: [u8; LINE_MAX + 1] = [0u8; LINE_MAX + 1];
 static mut INPUT_HANDLER: Option<fn(*mut u8)> = None;
 static mut SHIFT: bool = false;
 static mut EXTENDED: bool = false;
@@ -149,7 +151,11 @@ fn keyboard_callback(regs: *const Registers) {
             return;
         }
 
+        let len = strlen((&raw const KEY_BUFFER) as *const u8);
         if sc == BACKSPACE {
+            if len == 0 {
+                return; // nothing to erase but the prompt
+            }
             backspace((&raw mut KEY_BUFFER) as *mut u8);
             kprint_backspace();
             serial_write(0x08); // echo backspace to serial too
@@ -166,6 +172,9 @@ fn keyboard_callback(regs: *const Registers) {
             }
             KEY_BUFFER[0] = 0;
         } else if sc <= SC_MAX {
+            if len >= LINE_MAX || SC_ASCII[sc as usize] == b'?' {
+                return; // line full, or not a character key
+            }
             let letter = if SHIFT {
                 SC_ASCII_SHIFT[sc as usize]
             } else {

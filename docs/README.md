@@ -31,12 +31,17 @@ docker build --platform=linux/amd64 -t os-x86 .
 # build the OS image (os-image-mono.bin)
 docker run --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 make mono
 
-# run — serial output (boot log, memory, threads) goes to your terminal
-docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 \
-  qemu-system-i386 -m 128 -drive file=os-image-mono.bin,format=raw,if=floppy -nographic
+# boot both kernels and check their output
+docker run --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 make test
+
+# use the shell; type `poweroff` to quit
+docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 make run-mono
 ```
 
-Quit QEMU: `Ctrl-A` then `x`.
+`make run-mono` shows the VGA screen in your terminal and writes the serial
+output to `serial.log`. To watch the boot log directly, run QEMU with `-nographic`
+as the guides below do, and quit with `Ctrl-A`, then `x`. The shell takes no input
+in that mode, because it reads the PS/2 keyboard.
 
 ## Two output channels — don't confuse them
 
@@ -44,11 +49,8 @@ The kernel prints to two different places:
 
 | Channel | What appears there | How to see it |
 |---------|--------------------|---------------|
-| **Serial** (COM1) | boot log, memory-manager stats, thread `[A]/[B]` output, ATA probe | `-nographic` (serial → terminal) |
-| **VGA** text screen | the interactive `>` shell prompt, `END` / `PAGE` commands, uptime counter | `-display curses` |
-
-Most subsystem results in this guide are on **serial**, so the plain
-`-nographic` run shows them.
+| **Serial** (COM1) | boot log, memory-manager stats, and a copy of the shell and program output | `serial.log`, or `-nographic` |
+| **VGA** text screen | the interactive `>` shell prompt, program output, uptime counter | `make run-mono` |
 
 ## Abbreviation quick-reference
 

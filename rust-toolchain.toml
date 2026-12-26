@@ -1,0 +1,5 @@
+# The kernel depends on unstable features, so the nightly date is fixed.
+[toolchain]
+channel = "nightly-2026-12-26"
+profile = "minimal"
+components = ["rust-src"]

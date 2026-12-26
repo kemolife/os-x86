@@ -86,17 +86,13 @@ wakes sleeping tasks (see [05-multitasking](05-multitasking.md)).
 
 ## How to test the drivers
 
-Run with both channels:
-
 ```bash
-docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 \
-  qemu-system-i386 -m 128 -drive file=os-image-mono.bin,format=raw,if=floppy \
-  -display curses -serial stdio
+docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 make run-mono
 ```
 
 | You should see | Proves |
 |----------------|--------|
-| `os-x86 ready. serial I/O active.` in the terminal | **serial** output works |
-| `UP:Ns` ticking up in the screen's top-right (curses) | **PIT timer** IRQ0 fires |
-| the `>` prompt and your typed text on the curses screen | **VGA** + **PS/2 keyboard** work |
-| typing `END` halts; `PAGE` prints an address | the keyboard → shell callback works |
+| `os-x86 ready. serial I/O active.` in `serial.log` | **serial** output works |
+| `UP:Ns` ticking up in the screen's top-right | **PIT timer** IRQ0 fires |
+| the `>` prompt and your typed text on the screen | **VGA** + **PS/2 keyboard** work |
+| typing `help` lists the commands; `poweroff` quits | the keyboard → shell callback works |

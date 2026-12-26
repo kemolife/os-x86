@@ -118,8 +118,9 @@ If code touches an unmapped address the CPU raises a **page fault** (exception
 14) and puts the bad address in register **`CR2`**. Our handler
 (`paging::handle_fault`) checks whether the address is inside a designated
 "grow" window (16–32MB); if so it grabs a fresh frame, maps it, and returns —
-the faulting instruction simply retries and succeeds. Outside that window it
-reports the fault instead.
+the faulting instruction simply retries and succeeds. A fault outside that
+window, or one from ring 3, is reported instead: a user program is ended, and a
+kernel fault halts the machine.
 
 ### Result — what it means
 
@@ -132,7 +133,7 @@ is on (`CR0.PG` set) and the identity map is correct, so every address the
 kernel already used still resolves. A genuine fault prints, e.g.:
 
 ```
-PAGE FAULT cr2=0xdeadbeef
+EXCEPTION 14: Page Fault eip=0x13410 err=0x0 cr2=0xdeadbeef
 ```
 
 — the value of `CR2`, i.e. exactly which address was touched.
