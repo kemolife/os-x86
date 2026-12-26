@@ -42,19 +42,26 @@ Real-world users of this style: QNX (cars), L4/OKL4 (phone modems), seL4
 
 ## Step 1 — what it shows (done)
 
-`micro/` boots the shared HAL, then runs two tasks that communicate only via
+`micro/` boots the shared HAL, then runs a server and two clients that communicate only via
 `ipc::send` / `ipc::recv`:
 
 ```
-micro: IPC echo demo (server + client tasks)
-client: echo reply = 0xab00
-client: echo reply = 0xab01
-client: echo reply = 0xab02
-client: done
+micro: IPC echo demo (server + two client tasks)
+client 2: echo reply = 0xa200
+client 2: echo reply = 0xa201
+client 2: echo reply = 0xa202
+client 2: done
+client 3: echo reply = 0xa300
+client 3: echo reply = 0xa301
+client 3: echo reply = 0xa302
+client 3: done
 ```
 
 - `recv` **blocks** the caller (reusing a Blocked task state); `send` wakes the
   receiver. The kernel is just the courier.
+- Each task holds one unread message. `send` **blocks** while that slot is full,
+  so two clients can share a server without losing messages. Sending to a task
+  that does not exist or has exited returns an error.
 - The "server" is a separate task — the seed of moving drivers out of the kernel.
 
 Files: `micro/src/ipc.rs`, `micro/src/sched.rs`, `micro/src/kernel.rs`.
