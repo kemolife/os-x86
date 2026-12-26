@@ -29,9 +29,12 @@ fn u32le(b: &[u8], o: usize) -> u32 {
 /// file is missing or not a valid ELF32 executable.
 pub unsafe fn exec(name: &[u8; 11]) -> bool {
     let mut buf = vec![0u8; 64 * 1024];
-    let n = match fat12::read_file(name, buf.as_mut_ptr(), buf.len()) {
-        Some(n) => n,
-        None => return false,
+    let n = match fat12::read_file(name, &mut buf) {
+        Ok(n) => n,
+        Err(e) => {
+            kcore::kprintf!("run: {}\n", e.message());
+            return false;
+        }
     };
     if n < 52 || buf[0] != 0x7F || buf[1] != b'E' || buf[2] != b'L' || buf[3] != b'F' {
         return false;

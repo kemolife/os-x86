@@ -19,9 +19,9 @@ Bare-metal x86 OS built from scratch in **Rust**. Covers a NASM bootloader, prot
 - Preemptive multitasking: ring-0 kernel threads, round-robin scheduler driven
   by the timer IRQ, assembly context switch, `sleep(ms)`
 - Storage: ATA (IDE) PIO disk driver (read + write), FAT12 filesystem
-  (`read_file` / `write_file`)
+  (read, write, overwrite, delete)
 - Interactive kernel shell with lowercase/shift keyboard + ↑/↓ history:
-  `help mem ps ls cat save run uptime clear halt poweroff`
+  `help mem ps ls cat save rm run uptime clear halt poweroff`
 - User space: ring-3 execution with per-process page tables (isolation), a TSS,
   `int 0x80` syscalls (`write`, `exit`, `getpid`, `yield`, `sleep`), an ELF
   loader; finished tasks are reaped
@@ -227,7 +227,7 @@ planned stages and what's done.
 
 - No `fork`/`exec`; the shell is a kernel built-in, not a user process
 - Kernel heap is a fixed 1MB and can't grow yet
-- FAT12 is read + create-file only — no overwrite, delete, or subdirectories
+- FAT12 supports the root directory only, no subdirectories
 - Microkernel (`micro`) IPC is step 1: a `u32` message, ring-0 server tasks
 - Single CPU, no SMP
 - The bootloader reads a fixed number of sectors (`KERNEL_SECTORS` in the `Makefile`, 400 = 200KB). The build fails if a kernel is larger; there is room for ~1024 sectors before the stack at `0x90000`

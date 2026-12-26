@@ -36,7 +36,8 @@ you type normally. Filenames are converted to FAT 8.3 form (`hello.txt` ->
 | `ls` | list files on the FAT12 disk | [filesystem](07-filesystem.md) |
 | `cat <file>` | print a file's contents | filesystem |
 | `run <file>` | load + run an ELF program in ring 3 | [user space](08-userspace.md) |
-| `save <file>` | write a file to the FAT12 disk | filesystem |
+| `save <file>` | write a file to the FAT12 disk, replacing it if it exists | filesystem |
+| `rm <file>` | delete a file | filesystem |
 | `uptime` | seconds since boot | timer |
 | `clear` | clear the screen | screen |
 | `halt` | stop the CPU (`cli; hlt`) | — |

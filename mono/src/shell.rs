@@ -1,9 +1,11 @@
 //! A small kernel command shell. Runs in the keyboard-IRQ context (ring 0) and
 //! ties together memory, the scheduler, the filesystem, and the ELF loader.
 //!
-//! Commands: help, mem, ps, ls, cat <file>, run <file>, uptime, clear.
+//! Commands: help, mem, ps, ls, cat, save, rm, run, uptime, clear, halt, poweroff.
 //! Output goes to both the VGA screen (what you see) and the serial log.
 
+use kcore::kprintf;
+use kcore::drivers::console::write_bytes;
 use kcore::drivers::screen::{kprint, clear_screen};
 use kcore::drivers::serial::serial_write_str;
 use kcore::libc::string::int_to_ascii;
@@ -98,7 +100,7 @@ pub fn run(input: *mut u8) {
         if *s == 0 {
             // empty line
         } else if cmd_is(s, b"help") {
-            puts(b"commands: help mem ps ls cat <f> save <f> run <f> uptime clear halt poweroff\n\0".as_ptr());
+            puts(b"commands: help mem ps ls cat <f> save <f> rm <f> run <f> uptime clear halt poweroff\n\0".as_ptr());
         } else if cmd_is(s, b"mem") {
             puts(b"pmm: \0".as_ptr());
             putn(pmm::free_frames() as i32);
@@ -135,22 +137,27 @@ pub fn run(input: *mut u8) {
             }
         } else if cmd_is(s, b"cat") {
             let name = to_83(arg_of(s));
-            let mut buf = [0u8; 512];
-            match fat12::read_file(&name, buf.as_mut_ptr(), 511) {
-                Some(n) => {
-                    buf[n.min(511)] = 0;
-                    puts(buf.as_ptr());
-                    puts(b"\n\0".as_ptr());
-                }
-                None => puts(b"cat: file not found\n\0".as_ptr()),
+            let result = fat12::read_chunks(&name, |chunk| {
+                write_bytes(chunk);
+                Ok(())
+            });
+            match result {
+                Ok(()) => puts(b"\n\0".as_ptr()),
+                Err(e) => kprintf!("cat: {}\n", e.message()),
             }
         } else if cmd_is(s, b"save") {
-            let name = to_83(arg_of(s));
-            let content = b"saved by the os-x86 shell\n";
-            if fat12::write_file(&name, content.as_ptr(), content.len()) {
-                puts(b"save: ok\n\0".as_ptr());
+            if *arg_of(s) == 0 {
+                puts(b"usage: save <file>\n\0".as_ptr());
             } else {
-                puts(b"save: failed (no disk / full)\n\0".as_ptr());
+                match fat12::write_file(&to_83(arg_of(s)), b"saved by the os-x86 shell\n") {
+                    Ok(()) => puts(b"save: ok\n\0".as_ptr()),
+                    Err(e) => kprintf!("save: {}\n", e.message()),
+                }
+            }
+        } else if cmd_is(s, b"rm") {
+            match fat12::remove_file(&to_83(arg_of(s))) {
+                Ok(()) => puts(b"rm: ok\n\0".as_ptr()),
+                Err(e) => kprintf!("rm: {}\n", e.message()),
             }
         } else if cmd_is(s, b"run") {
             PENDING_EXEC = to_83(arg_of(s));
