@@ -54,3 +54,6 @@ bin/
 *.bin
 .DS_Store
 target/
+fat.img
+serial.log
+__pycache__/
