@@ -38,7 +38,7 @@ boot/                   bootloader (NASM assembly)
   disk_load.asm         LBA→CHS sector-by-sector BIOS int 0x13 loader
   global_descriptor_table.asm  GDT definition
   switch_to_protected_mode.asm protected mode switch routine
-  kernel_entry.asm      32-bit entry stub: calls kernel_main
+  kernel_entry.asm      32-bit entry stub: clears .bss, calls kernel_main
 
 cpu/
   interrupt.asm         Low-level ISR/IRQ stubs (pusha, iret) — only ASM kept
@@ -126,10 +126,10 @@ docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 \
 docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os --network host os-x86 \
     qemu-system-i386 -s -S -drive file=os-image-mono.bin,format=raw,if=floppy -nographic
 
-# Terminal 2 — attach GDB (symbols: point symbol-file at the linked ELF if you
-# add an .elf link target; the raw image debugs without symbols)
+# Terminal 2 — attach GDB, load symbols from the linked ELF, stop at kernel_main
 docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os --network host os-x86 \
-    gdb -ex "target remote localhost:1234"
+    gdb -ex "symbol-file bin/kernel/mono.elf" -ex "target remote localhost:1234" \
+        -ex "hbreak kernel_main" -ex "continue"
 ```
 
 ### Clean
@@ -154,7 +154,8 @@ rustup component add rust-src --toolchain nightly
 #   Linux:  sudo apt install nasm qemu-system-x86 binutils-i686-linux-gnu
 ```
 
-If the linker binary differs on your host, edit `LD` at the top of the `Makefile`.
+If the linker binary differs on your host, edit `LD` at the top of the `Makefile`
+(`OBJCOPY` is derived from it).
 Then:
 
 ```bash
@@ -166,12 +167,12 @@ make run-mono    # build + launch QEMU
 
 ```
 BIOS → MBR (bootstrap.asm, 0x7c00)
-  → load_kernel: reads 250 sectors → kernel.bin at 0x10000
+  → load_kernel: reads 400 sectors → kernel.bin at 0x10000
       (LBA→CHS sector-by-sector loader; ES advances per sector so a read
        never crosses a 64KB DMA boundary or a floppy track edge)
   → sets up GDT
   → switches to 32-bit protected mode
-  → jumps to kernel_entry.asm (_start at 0x10000)
+  → jumps to kernel_entry.asm (_start at 0x10000), clears .bss
     → calls kernel_main() [Rust, mono]
       → register kcore hooks (syscall + timer-tick)
       → init_serial()        — COM1 8N1
@@ -197,7 +198,7 @@ an echo server + client as tasks talking over IPC — see
 | `0x00000` – `0x07BFF` | Free (real-mode stack grows down from `0x9000`) |
 | `0x07C00` | Boot sector (MBR) |
 | `0x08000` | E820 memory map (count + entries) |
-| `0x10000` | Kernel loaded here (~120KB, ends ~`0x2F200`) |
+| `0x10000` | Kernel loaded here (~33KB image, `.bss` ends ~`0x1F000`) |
 | `kernel_end` | PMM frame bitmap |
 | `0x50000` | Legacy bump heap (`mem.rs`) |
 | `0x90000` | Protected-mode stack top |
@@ -229,4 +230,4 @@ planned stages and what's done.
 - FAT12 is read + create-file only — no overwrite, delete, or subdirectories
 - Microkernel (`micro`) IPC is step 1: a `u32` message, ring-0 server tasks
 - Single CPU, no SMP
-- Sector count in `bootstrap.asm` (`mov cx, 400`) must stay ≥ `ceil(kernel.bin / 512)`; 16-bit, room for ~1024 sectors before the stack at `0x90000`
+- The bootloader reads a fixed number of sectors (`KERNEL_SECTORS` in the `Makefile`, 400 = 200KB). The build fails if a kernel is larger; there is room for ~1024 sectors before the stack at `0x90000`

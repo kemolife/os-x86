@@ -3,6 +3,7 @@
 #   make micro     / make run-micro       — microkernel (IPC echo demo)
 GDB = gdb
 LD  = i686-linux-gnu-ld
+OBJCOPY = $(LD:%ld=%objcopy)
 
 RUST_TARGET = i686-kernel
 CARGO_BUILD = cargo +nightly build \
@@ -15,30 +16,46 @@ CARGO_BUILD = cargo +nightly build \
 ASM_OBJ = boot/kernel_entry.o cpu/interrupt.o cpu/switch.o
 LDFLAGS = --gc-sections
 
-.PHONY: mono micro run-mono run-micro user.elf clean dir
+# Sectors the boot sector reads from disk. Passed to bootstrap.asm and used to
+# reject a kernel that would not be loaded completely.
+KERNEL_SECTORS = 400
 
-# ---- monolithic kernel ----
-mono: os-image-mono.bin
+KERNELS     = mono micro
+KERNEL_ELFS = $(KERNELS:%=bin/kernel/%.elf)
+KERNEL_BINS = $(KERNELS:%=bin/kernel/%.bin)
+IMAGES      = $(KERNELS:%=os-image-%.bin)
 
-os-image-mono.bin: boot/bootstrap.bin $(ASM_OBJ) | dir
-	$(CARGO_BUILD) -p mono
-	$(LD) -T kernel.ld $(LDFLAGS) -o bin/kernel/mono.bin $(ASM_OBJ) \
-	    target/$(RUST_TARGET)/release/libmono.a --oformat binary
-	cat boot/bootstrap.bin bin/kernel/mono.bin > os-image-mono.bin
-	truncate -s 1474560 os-image-mono.bin
+.PHONY: all mono micro run-mono run-micro user.elf clean dir FORCE
+.DELETE_ON_ERROR:
+
+mono: os-image-mono.bin      # monolithic kernel
+micro: os-image-micro.bin    # microkernel
+
+# Link to ELF first: ld ignores --gc-sections with --oformat binary. The ELF
+# also holds the symbols for GDB. FORCE lets cargo decide what is out of date.
+$(KERNEL_ELFS): bin/kernel/%.elf: $(ASM_OBJ) kernel.ld FORCE | dir
+	$(CARGO_BUILD) -p $*
+	$(LD) -T kernel.ld $(LDFLAGS) -o $@ $(ASM_OBJ) \
+	    target/$(RUST_TARGET)/release/lib$*.a
+
+$(KERNEL_BINS): %.bin: %.elf
+	$(OBJCOPY) -O binary $< $@
+	@size=$$(wc -c < $@); max=$$(($(KERNEL_SECTORS) * 512)); \
+	if [ $$size -gt $$max ]; then \
+	    echo "error: $@ is $$size bytes, but the bootloader reads only $$max" \
+	         "($(KERNEL_SECTORS) sectors). Raise KERNEL_SECTORS in the Makefile." >&2; \
+	    exit 1; \
+	fi
+
+$(IMAGES): os-image-%.bin: boot/bootstrap.bin bin/kernel/%.bin
+	cat $^ > $@
+	truncate -s 1474560 $@
+
+boot/bootstrap.bin: $(wildcard boot/*.asm) real_mode_routines/print/print_string.asm Makefile
+	nasm boot/bootstrap.asm -f bin -DKERNEL_SECTORS=$(KERNEL_SECTORS) -o $@
 
 run-mono: mono
 	qemu-system-i386 -m 128 -drive file=os-image-mono.bin,format=raw,if=floppy -nographic
-
-# ---- microkernel ----
-micro: os-image-micro.bin
-
-os-image-micro.bin: boot/bootstrap.bin $(ASM_OBJ) | dir
-	$(CARGO_BUILD) -p micro
-	$(LD) -T kernel.ld $(LDFLAGS) -o bin/kernel/micro.bin $(ASM_OBJ) \
-	    target/$(RUST_TARGET)/release/libmicro.a --oformat binary
-	cat boot/bootstrap.bin bin/kernel/micro.bin > os-image-micro.bin
-	truncate -s 1474560 os-image-micro.bin
 
 run-micro: micro
 	qemu-system-i386 -m 128 -drive file=os-image-micro.bin,format=raw,if=floppy -nographic
