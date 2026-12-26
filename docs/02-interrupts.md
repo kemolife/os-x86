@@ -74,8 +74,9 @@ low/high 16-bit halves), the kernel code selector `0x08`, and flags `0x8E`
 ```rust
 pub unsafe extern "C" fn isr_handler(r: *const Registers) {
     let int_no = (*r).int_no;
-    if int_no == 14 { /* page fault: try to recover, else report CR2 */ }
-    else { /* print "received interrupt: N" + the exception name */ }
+    if int_no == 14 { /* page fault in the kernel: try demand paging first */ }
+    // print the exception name, eip, error code (and CR2 for a page fault)
+    // from ring 3: end the task; from ring 0: print the registers and halt
 }
 
 pub unsafe extern "C" fn irq_handler(r: *const Registers) {
@@ -86,34 +87,35 @@ pub unsafe extern "C" fn irq_handler(r: *const Registers) {
 }
 ```
 
+Returning from a fault makes the CPU run the same instruction again, so the
+handler never returns after an unrecovered one. A ring-3 program is ended through
+the `user_fault` hook that each kernel registers, and the rest of the system keeps
+running. A fault in ring 0 means the kernel itself is broken, so it halts. The
+debug traps (1 and 3) are the exception: they resume when raised in ring 0.
+
 Drivers register themselves with `register_interrupt_handler(vector, fn)` — e.g.
 the timer registers on vector 32, the keyboard on 33. The **EOI** (End Of
 Interrupt) tells the PIC we're done so it can deliver the next IRQ.
 
 ## How to test it
 
-At boot `kernel_main` deliberately fires three software interrupts:
+Add these two debug traps to `kernel_main`, after `irq_install()`:
 
 ```rust
-asm!("int 2");  // Non-Maskable Interrupt
 asm!("int 3");  // Breakpoint
 asm!("int 1");  // Debug
 ```
 
-On the **VGA screen** (run with `-display curses`) you'll see:
+On serial and on the VGA screen you'll see:
 
 ```
-received interrupt: 2
-Non Maskable Interrupt
-received interrupt: 3
-Breakpoint
-received interrupt: 1
-Debug
+EXCEPTION 3: Breakpoint eip=... err=0x0
+EXCEPTION 1: Debug eip=... err=0x0
 ```
 
 **What it means:** each `int N` made the CPU look up IDT entry `N`, jump to the
 stub, save state, call `isr_handler`, which printed the number and the
-exception name from a table. Seeing all three proves the IDT is correctly wired
+exception name from a table. Seeing both proves the IDT is correctly wired
 and that the stubs save/restore state so execution continues normally afterward.
 
 The **timer** (IRQ0) and **keyboard** (IRQ1) firing continuously — the uptime

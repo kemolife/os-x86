@@ -1,7 +1,6 @@
 use crate::cpu::idt::{set_idt_gate, set_idt_gate_flags, set_idt};
 use crate::cpu::ports::port_byte_out;
-use crate::drivers::screen::kprint;
-use crate::libc::string::{int_to_ascii, hex_to_ascii};
+use crate::kprintf;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -77,39 +76,39 @@ pub unsafe fn register_interrupt_handler(n: u8, handler: IsrT) {
     INTERRUPT_HANDLERS[n as usize] = Some(handler);
 }
 
-static EXCEPTION_MESSAGES: [&[u8]; 32] = [
-    b"Division By Zero\0",
-    b"Debug\0",
-    b"Non Maskable Interrupt\0",
-    b"Breakpoint\0",
-    b"Into Detected Overflow\0",
-    b"Out of Bounds\0",
-    b"Invalid Opcode\0",
-    b"No Coprocessor\0",
-    b"Double Fault\0",
-    b"Coprocessor Segment Overrun\0",
-    b"Bad TSS\0",
-    b"Segment Not Present\0",
-    b"Stack Fault\0",
-    b"General Protection Fault\0",
-    b"Page Fault\0",
-    b"Unknown Interrupt\0",
-    b"Coprocessor Fault\0",
-    b"Alignment Check\0",
-    b"Machine Check\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
-    b"Reserved\0",
+static EXCEPTION_MESSAGES: [&str; 32] = [
+    "Division By Zero",
+    "Debug",
+    "Non Maskable Interrupt",
+    "Breakpoint",
+    "Into Detected Overflow",
+    "Out of Bounds",
+    "Invalid Opcode",
+    "No Coprocessor",
+    "Double Fault",
+    "Coprocessor Segment Overrun",
+    "Bad TSS",
+    "Segment Not Present",
+    "Stack Fault",
+    "General Protection Fault",
+    "Page Fault",
+    "Unknown Interrupt",
+    "Coprocessor Fault",
+    "Alignment Check",
+    "Machine Check",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
 ];
 
 #[no_mangle]
@@ -124,32 +123,37 @@ pub unsafe extern "C" fn isr_handler(r: *mut Registers) {
         return;
     }
 
-    // Page fault: try to recover (demand paging) before reporting anything.
-    if int_no == 14 {
-        let cr2 = crate::mm::paging::fault_address();
-        if crate::mm::paging::handle_fault(cr2) {
-            return; // mapped on demand; retry the faulting instruction
-        }
-        let mut addr = [0u8; 16];
-        hex_to_ascii(cr2 as i32, addr.as_mut_ptr());
-        kprint(b"PAGE FAULT (CR2): \0".as_ptr());
-        kprint(addr.as_ptr());
-        kprint(b"\n\0".as_ptr());
-        crate::drivers::serial::serial_write_str(b"PAGE FAULT cr2=\0".as_ptr());
-        crate::drivers::serial::serial_write_str(addr.as_ptr());
-        crate::drivers::serial::serial_write_str(b"\n\0".as_ptr());
-        return;
+    let from_user = (*r).cs & 3 == 3;
+    let cr2 = crate::mm::paging::fault_address();
+
+    // Demand paging serves the kernel's own window only.
+    if int_no == 14 && !from_user && crate::mm::paging::handle_fault(cr2) {
+        return; // mapped on demand; retry the faulting instruction
     }
 
-    kprint(b"received interrupt: \0".as_ptr());
-    let mut s = [0u8; 4];
-    int_to_ascii(int_no as i32, s.as_mut_ptr());
-    kprint(s.as_ptr());
-    kprint(b"\n\0".as_ptr());
-    if int_no < 32 {
-        kprint(EXCEPTION_MESSAGES[int_no].as_ptr());
-        kprint(b"\n\0".as_ptr());
+    let name = EXCEPTION_MESSAGES.get(int_no).copied().unwrap_or("Unknown Interrupt");
+    let r = &*r;
+    kprintf!("\nEXCEPTION {}: {} eip={:#x} err={:#x}", int_no, name, r.eip, r.err_code);
+    if int_no == 14 {
+        kprintf!(" cr2={:#x}", cr2);
     }
+    kprintf!("\n");
+
+    if from_user {
+        // Returning would run the faulting instruction again. The kernel ends
+        // the task and switches away, so this call does not return.
+        crate::hooks::user_fault();
+    } else if int_no == 1 || int_no == 3 {
+        return; // debug traps: execution can continue after them
+    }
+
+    // A fault in ring 0 pushes no esp/ss, so the interrupted stack starts where
+    // those fields would be.
+    let esp = if from_user { r.esp } else { &raw const r.esp as u32 };
+    kprintf!("eax={:#010x} ebx={:#010x} ecx={:#010x} edx={:#010x}\n", r.eax, r.ebx, r.ecx, r.edx);
+    kprintf!("esi={:#010x} edi={:#010x} ebp={:#010x} esp={:#010x}\n", r.esi, r.edi, r.ebp, esp);
+    kprintf!("cs={:#x} ds={:#x} eflags={:#x}\nkernel halted.\n", r.cs, r.ds, r.eflags);
+    crate::cpu::interrupts::halt_forever()
 }
 
 #[no_mangle]

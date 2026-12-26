@@ -18,10 +18,18 @@ fn tick_hook() {
     }
 }
 
+fn user_fault_hook() {
+    unsafe {
+        kcore::kprintf!("task {} killed\n", crate::proc::task::current_id());
+        crate::proc::task::exit_current();
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn kernel_main() {
     kcore::hooks::set_syscall(syscall_hook);
     kcore::hooks::set_tick(tick_hook);
+    kcore::hooks::set_user_fault(user_fault_hook);
     init_serial();
     kcore::mm::e820::print_map();
     kcore::mm::pmm::init();

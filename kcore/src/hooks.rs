@@ -34,3 +34,18 @@ pub unsafe fn tick() {
         f();
     }
 }
+
+static mut USER_FAULT: Option<fn()> = None;
+
+/// Register the handler that ends the current task after a ring-3 exception.
+pub unsafe fn set_user_fault(f: fn()) {
+    USER_FAULT = Some(f);
+}
+
+/// Called when a ring-3 program faults. Does not return if the kernel ended the
+/// task; returns if no handler is registered.
+pub unsafe fn user_fault() {
+    if let Some(f) = USER_FAULT {
+        f();
+    }
+}
