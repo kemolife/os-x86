@@ -9,6 +9,7 @@
 
 use alloc::vec::Vec;
 use kcore::cpu::gdt::enter_user_mode;
+use kcore::cpu::interrupts::without_interrupts;
 use crate::fs::fat12;
 use kcore::mm::{paging, pmm};
 
@@ -35,7 +36,10 @@ fn u32le(b: &[u8], o: usize) -> u32 {
 /// the program's own address space and never returns; on failure it returns the
 /// reason, with everything it allocated freed.
 pub unsafe fn exec(name: &[u8; 11]) -> &'static str {
-    let (dir, entry) = match load(name) {
+    // The shell reads and writes the same disk from the keyboard interrupt, and
+    // the ATA registers hold one command at a time. Keep it out until the file
+    // is loaded.
+    let (dir, entry) = match without_interrupts(|| load(name)) {
         Ok(program) => program,
         Err(reason) => return reason,
     };
@@ -60,7 +64,7 @@ unsafe fn load(name: &[u8; 11]) -> Result<(u32, u32), &'static str> {
     }
     let entry = u32le(elf, 0x18);
 
-    let dir = paging::new_address_space();
+    let dir = paging::new_address_space().ok_or(NO_MEMORY)?;
     match map_program(elf, dir) {
         Ok(()) => Ok((dir, entry)),
         Err(reason) => {
@@ -119,13 +123,10 @@ unsafe fn user_page(dir: u32, virt: u32) -> Result<u32, &'static str> {
     if let Some(frame) = paging::user_frame(dir, virt) {
         return Ok(frame);
     }
-    let frame = pmm::alloc_frame().ok_or(NO_MEMORY)? as u32;
-    // We fill frames through the identity map, so they have to be inside it.
-    if frame >= paging::IDENTITY_TOP {
+    let frame = paging::alloc_zeroed_frame().ok_or(NO_MEMORY)?;
+    if !paging::map_user_page(dir, virt, frame) {
         pmm::free_frame(frame as u64);
         return Err(NO_MEMORY);
     }
-    core::ptr::write_bytes(frame as *mut u8, 0, FRAME as usize);
-    paging::map_user_page(dir, virt, frame);
     Ok(frame)
 }

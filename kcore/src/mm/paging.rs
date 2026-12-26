@@ -47,38 +47,48 @@ pub unsafe fn init() {
     core::arch::asm!("mov cr0, {}", in(reg) cr0, options(nostack));
 }
 
+/// Allocate a zero-filled frame that the kernel can reach through the identity
+/// map. Returns None when low memory is used up, even if higher frames are free.
+pub unsafe fn alloc_zeroed_frame() -> Option<u32> {
+    let frame = pmm::alloc_frame()?;
+    if frame >= IDENTITY_TOP as u64 {
+        pmm::free_frame(frame);
+        return None;
+    }
+    core::ptr::write_bytes(frame as u32 as *mut u8, 0, pmm::FRAME_SIZE);
+    Some(frame as u32)
+}
+
 /// Create a new address space: a fresh page directory that shares the kernel's
 /// identity-mapped (supervisor) low memory, with no user mappings yet. Returns
-/// the directory's physical address.
-pub unsafe fn new_address_space() -> u32 {
-    let dir = pmm::alloc_frame().expect("no frame for page directory") as *mut u32;
-    for i in 0..1024 {
-        *dir.add(i) = 0;
-    }
+/// the directory's physical address, or None if memory is used up.
+pub unsafe fn new_address_space() -> Option<u32> {
+    let dir = alloc_zeroed_frame()? as *mut u32;
     // Share the kernel's identity-map page tables so the kernel stays mapped
     // (supervisor) in every address space — needed for syscalls/interrupts.
     for i in 0..IDENTITY_TABLES {
         *dir.add(i) = *PAGE_DIR.add(i);
     }
-    dir as u32
+    Some(dir as u32)
 }
 
 /// Map a user-accessible page `virt` -> `phys` in the address space `dir_phys`,
 /// creating the page table if needed. `dir_phys` need not be the active space.
-pub unsafe fn map_user_page(dir_phys: u32, virt: u32, phys: u32) {
+/// Returns false, with nothing mapped, if there is no memory for the table.
+pub unsafe fn map_user_page(dir_phys: u32, virt: u32, phys: u32) -> bool {
     let dir = dir_phys as *mut u32;
     let di = (virt >> 22) as usize;
     let ti = ((virt >> 12) & 0x3FF) as usize;
     if *dir.add(di) & PAGE_PRESENT == 0 {
-        let table = pmm::alloc_frame().expect("no frame for page table") as u32;
-        let t = table as *mut u32;
-        for i in 0..1024 {
-            *t.add(i) = 0;
-        }
+        let table = match alloc_zeroed_frame() {
+            Some(table) => table,
+            None => return false,
+        };
         *dir.add(di) = table | PAGE_PRESENT | PAGE_WRITE | PAGE_USER;
     }
     let table = (*dir.add(di) & !0xFFF) as *mut u32;
     *table.add(ti) = (phys & !0xFFF) | PAGE_PRESENT | PAGE_WRITE | PAGE_USER;
+    true
 }
 
 /// Page-table entry for `virt` in the address space `dir_phys`, or 0 if it is
