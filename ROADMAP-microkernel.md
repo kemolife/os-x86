@@ -4,6 +4,8 @@ A second kernel, built **in parallel** with the monolithic one. Both share the
 `kcore` hardware-abstraction layer and the same bootloader; they differ in
 *where the work lives*.
 
+Step 1 is done and the project stops there. The later steps are kept as ideas.
+
 ```
 boot/ + cpu/*.asm        shared assembly (boot, ISR stubs, context switch)
 kcore/   (lib)          shared HAL: cpu, drivers, mm, libc + kernel hooks
@@ -33,12 +35,12 @@ Real-world users of this style: QNX (cars), L4/OKL4 (phone modems), seL4
 | # | Step | Detail | Status |
 |---|------|--------|--------|
 | 1 | **IPC + echo server** | `send(dst, val)` / `recv() -> (src, val)`; a tiny round-robin scheduler (reusing the shared `switch_context`); a server task echoes, a client task sends + prints replies | ✓ done |
-| 2 | Ring-3 servers | Run the server/client as ring-3 ELF programs (own address spaces), `int 0x80` becomes the IPC trap | todo |
-| 3 | Message payloads | Pass buffers, not just a `u32` — copy a message body between address spaces | todo |
-| 4 | Filesystem server | Move the FAT12/disk driver out of the kernel into a user-space **FS server**; clients read files by messaging it (the real lesson) | todo |
-| 5 | Ports / capabilities | Address servers by unforgeable handles instead of raw task indices; restrict who may message whom | todo |
-| 6 | Server restart | Detect a crashed server and restart it without taking down the kernel (fault isolation) | todo |
-| 7 | Name server | A registry task so clients can look services up by name | todo |
+| 2 | Ring-3 servers | Run the server/client as ring-3 ELF programs (own address spaces), `int 0x80` becomes the IPC trap | not planned |
+| 3 | Message payloads | Pass buffers, not just a `u32` — copy a message body between address spaces | not planned |
+| 4 | Filesystem server | Move the FAT12/disk driver out of the kernel into a user-space **FS server**; clients read files by messaging it (the real lesson) | not planned |
+| 5 | Ports / capabilities | Address servers by unforgeable handles instead of raw task indices; restrict who may message whom | not planned |
+| 6 | Server restart | Detect a crashed server and restart it without taking down the kernel (fault isolation) | not planned |
+| 7 | Name server | A registry task so clients can look services up by name | not planned |
 
 ## Step 1 — what it shows (done)
 

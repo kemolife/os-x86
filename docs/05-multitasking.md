@@ -94,41 +94,48 @@ costs **zero CPU** — the difference from a busy-wait loop.
 
 ## How to test it — and what the output means
 
-The boot demo spawns two threads then continues. On serial you see:
+Add two threads to `mono/src/kernel.rs`:
 
-```
-[A][B][A][B][B][A][B][A][A][B][A done][B done]
-```
+```rust
+extern "C" fn thread_a() {
+    for _ in 0..4 {
+        kcore::kprintf!("[A]");
+        unsafe { crate::proc::sleep(1000) };
+    }
+    kcore::kprintf!("[A done]");
+}
 
-**This is the core multitasking proof.** Two kernel threads (A and B) each print
-their letter:
-
-- They run **concurrently** — the 50 Hz timer **preempts** whichever is running
-  and switches to the other. That interleaving is why you see them mixed.
-- The order is **not** a strict `ABAB`. Note `[B][B]` and `[A][A]`. It depends on
-  exactly when each timer tick lands relative to each thread's work — just like
-  a real scheduler, the timing isn't perfectly regular.
-- `[A done][B done]` = both threads finished their loops and exited cleanly via
-  `task_exit`. Afterward the main task carries on alone.
-
-### The sleep variant
-
-In the current demo `thread_a` sleeps 1 second between prints while `thread_b`
-stays busy:
-
-```
-[A] [B] [B] [B] [A] [B] [B] [B] [A] [B] [B] [A done] [B] [B] [B] [B] [B done]
+extern "C" fn thread_b() {
+    for _ in 0..12 {
+        kcore::kprintf!("[B]");
+        for i in 0..100_000_000u32 {
+            core::hint::black_box(i); // stay busy, never yield
+        }
+    }
+    kcore::kprintf!("[B done]");
+}
 ```
 
-`[A]` appears, then several `[B]`s, then `[A]` again ~1s later. **The gaps full
-of `[B]` are the proof:** while `thread_a` is asleep it is `Blocked` and uses no
-CPU, so the scheduler hands every slice to `thread_b` (and the idle task). If
-`sleep` were a busy-loop, A would still be hogging time and B couldn't run that
-much.
+Start them in `kernel_main`, between `proc::init()` and `proc::enable()`:
 
-Run it:
-
-```bash
-docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 \
-  qemu-system-i386 -m 128 -drive file=os-image-mono.bin,format=raw,if=floppy -nographic
+```rust
+crate::proc::spawn(thread_a);
+crate::proc::spawn(thread_b);
 ```
+
+Then run `make run-mono`. The letters mix, for example:
+
+```
+[A][B][B][B][A][B][B][A][B][B][A][B][B][A done][B][B][B][B][B done]
+```
+
+The exact order depends on the speed of your machine.
+
+- `thread_b` never gives up the CPU, yet `[A]` keeps appearing. The 50 Hz timer
+  **preempts** it and switches tasks. The shell also keeps working.
+- While `thread_a` sleeps it is `Blocked` and uses no CPU, so `[A]` appears about
+  once a second and `thread_b` gets the time in between.
+- `[A done]` and `[B done]` mean both threads returned and exited cleanly through
+  `task_exit`.
+
+Without any code changes, `ps` in the shell lists the boot task and the idle task.

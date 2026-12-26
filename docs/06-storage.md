@@ -63,43 +63,36 @@ clean error instead of hanging.
 
 ## How to test it
 
-The kernel's `ata::probe()` reads sector 0 of the primary master and dumps the
-first 16 bytes to serial. Create a data disk with a known marker, attach it as
-the primary IDE disk (`if=ide`), and check the bytes.
+Boot with the FAT12 disk that `make disk` creates, attached as an IDE drive:
 
 ```bash
-docker run --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 bash -c '
-  make mono >/dev/null 2>&1
-  # 1MB disk with a 16-byte ASCII marker at sector 0
-  dd if=/dev/zero of=/tmp/disk.img bs=512 count=2048 2>/dev/null
-  printf "ATAOKDISK0123456" | dd of=/tmp/disk.img bs=1 count=16 conv=notrunc 2>/dev/null
-  timeout 6 qemu-system-i386 -m 128 \
-    -drive file=os-image-mono.bin,format=raw,if=floppy \
-    -drive file=/tmp/disk.img,format=raw,if=ide -nographic -serial file:/tmp/r.log -monitor null 2>/dev/null || true
-  tr -d "\000" < /tmp/r.log | grep ata:'
+docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 make run-mono
 ```
 
-Expected:
+`ls` reads sector 0 and the root directory from it:
 
 ```
-ata: sector 0 = 0x41 0x54 0x41 0x4f 0x4b 0x44 0x49 0x53 0x4b 0x30 0x31 0x32 0x33 0x34 0x35 0x36
+> ls
+HELLO.TXT
+INIT.ELF
 ```
 
-**What it means:** those 16 hex bytes are the ASCII codes of `ATAOKDISK0123456`
-(`0x41`='A', `0x54`='T', …). The driver issued a real LBA28 read command to the
-emulated disk and pulled back the exact bytes we wrote — so sector reads work.
-
-Without an IDE disk, the same probe prints:
+`save` writes sectors. Compare from the host with an independent tool after
+`poweroff`:
 
 ```
-ata: read error (no disk?)
+> save notes.txt
+save: ok
+> poweroff
+$ mtype -i fat.img ::NOTES.TXT
+saved by the os-x86 shell
 ```
 
-and the boot continues normally — proving the diskless guard works.
+Without an IDE disk (the `-nographic` command in [01](01-bootloader.md) attaches
+none) the kernel still boots, and `ls` prints `ls: disk error (no disk?)`.
+`make test` checks both cases.
 
-## What's next
+## Limits
 
-This is read-only, polled PIO on one drive. The storage roadmap continues with:
-sector **writes**, IRQ-driven transfers, MBR partition parsing, a **FAT12/16**
-filesystem (so we can read named files), and a **VFS** (Virtual File System)
-layer to unify it all. See [../ROADMAP.md](../ROADMAP.md).
+Transfers are polled and use the primary master drive only. The kernel expects the
+FAT12 filesystem to start at sector 0, without a partition table.

@@ -152,7 +152,7 @@ A successful boot prints (on serial):
 ```
 Started in 16 - bit Real Mode
 Loading kernel into memory.
-... (E820 map, then memory + thread output)
+... (E820 map, then memory setup)
 os-x86 ready. serial I/O active.
 ```
 

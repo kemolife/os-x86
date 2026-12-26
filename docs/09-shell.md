@@ -5,8 +5,8 @@
 A shell is the interactive face of the OS — it turns key presses into actions
 and ties every subsystem together: memory stats, the task list, the filesystem,
 and the ELF loader. Ours is a *kernel* shell (it runs at ring 0, inside the
-keyboard interrupt handler). A later step is a *user-space* shell — a program
-in ring 3 that reads input via syscalls.
+keyboard interrupt handler). Other tasks pause while a
+command runs.
 
 ## File structure
 
@@ -44,9 +44,9 @@ you type normally. Filenames are converted to FAT 8.3 form (`hello.txt` ->
 | `poweroff` | power the machine off (QEMU exits) | — |
 
 The keyboard echoes typed characters and the prompt to **both** the VGA screen
-and the serial port, so the shell is fully usable over `-nographic` (where your
-host terminal provides scrollback). The VGA text console is a fixed 80×25 and
-scrolls within itself but has no scrollback.
+and the serial port, so `serial.log` keeps the whole session. Input comes from the
+PS/2 keyboard only, so typing into a `-nographic` terminal does nothing. The VGA
+text console is a fixed 80×25 and scrolls within itself but has no scrollback.
 
 **Command history:** press ↑ / ↓ to recall previous commands. The keyboard
 driver decodes the arrow keys' extended (`0xE0`-prefixed) scancodes, keeps a
@@ -62,23 +62,14 @@ the scheduler and the shell stays responsive.
 The shell is interactive, so run with a display:
 
 ```bash
-# build kernel + user program + a FAT12 disk with both files
-docker run --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 bash -c '
-  make mono && make user.elf
-  dd if=/dev/zero of=fat.img bs=512 count=2880 2>/dev/null
-  mkfs.fat -F 12 fat.img >/dev/null 2>&1
-  echo "hello world" > h.txt; mcopy -i fat.img h.txt ::HELLO.TXT
-  mcopy -i fat.img bin/user/init.elf ::INIT.ELF'
-
-# run with a curses display so you can type
-docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 \
-  qemu-system-i386 -m 128 -boot a -drive file=os-image-mono.bin,format=raw,if=floppy \
-  -drive file=fat.img,format=raw,if=ide -display curses
+docker run -it --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 make run-mono
 ```
 
-At the `>` prompt try: `help`, `mem`, `ps`, `ls`, `cat hello.txt`, `run init.elf`.
+At the `>` prompt try: `help`, `mem`, `ps`, `ls`, `cat hello.txt`, `run init.elf`,
+`poweroff`.
 
 **What it means:** typing flows keyboard IRQ -> driver -> `shell::run` ->
 command. `ls`/`cat` exercise the ATA driver + FAT12. `run` spawns a task that
 loads an ELF and drops to ring 3, where it talks back only through `int 0x80`
-syscalls. `ps` then shows that task as `finished`. One prompt, the whole OS.
+syscalls. When it exits, the scheduler frees the task, so it is gone from
+`ps`. One prompt, the whole OS.
