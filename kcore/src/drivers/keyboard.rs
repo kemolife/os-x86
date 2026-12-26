@@ -22,7 +22,8 @@ const DOWN: u8 = 0x50;
 
 const HIST_MAX: usize = 16;
 
-// Unshifted (lowercase) layout.
+// Unshifted (lowercase) layout. No key gives `?` without Shift, so here `?`
+// marks keys that type nothing (Esc, Tab, Ctrl, Alt).
 static SC_ASCII: [u8; 58] = [
     b'?', b'?', b'1', b'2', b'3', b'4', b'5', b'6',
     b'7', b'8', b'9', b'0', b'-', b'=', b'?', b'?',
@@ -171,8 +172,8 @@ fn keyboard_callback(regs: *const Registers) {
             }
             KEY_BUFFER[0] = 0;
         } else if sc <= SC_MAX {
-            if len >= LINE_MAX {
-                return; // line full
+            if len >= LINE_MAX || SC_ASCII[sc as usize] == b'?' {
+                return; // line full, or not a character key
             }
             let letter = if SHIFT {
                 SC_ASCII_SHIFT[sc as usize]

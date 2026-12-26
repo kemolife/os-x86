@@ -4,8 +4,8 @@
 //! and executes `int 0x80`. The interrupt handler routes here; the return value
 //! goes back in EAX.
 
-use kcore::drivers::serial::{serial_write, serial_write_str};
-use kcore::libc::string::int_to_ascii;
+use kcore::drivers::console::write_bytes;
+use kcore::kprintf;
 use kcore::mm::paging::user_range_ok;
 
 pub const SYS_WRITE: u32 = 1;
@@ -34,25 +34,21 @@ pub unsafe fn dispatch(num: u32, a1: u32, a2: u32, a3: u32) -> u32 {
     }
 }
 
-/// write(fd, buf, len) — for now everything goes to the serial console.
+/// write(fd, buf, len) — every fd goes to the screen and the serial log.
 /// Fails without printing anything if the program can't read all of `buf`.
 unsafe fn sys_write(_fd: u32, buf: *const u8, len: usize) -> u32 {
     if !user_range_ok(buf as u32, len, false) {
         return SYS_ERROR;
     }
-    for i in 0..len {
-        serial_write(*buf.add(i));
+    if len > 0 {
+        write_bytes(core::slice::from_raw_parts(buf, len));
     }
     len as u32
 }
 
 /// exit(code) — terminate the current task if one is running, else just report.
 unsafe fn sys_exit(code: u32) -> u32 {
-    let mut b = [0u8; 12];
-    serial_write_str(b"[exit code=\0".as_ptr());
-    int_to_ascii(code as i32, b.as_mut_ptr());
-    serial_write_str(b.as_ptr());
-    serial_write_str(b"]\n\0".as_ptr());
+    kprintf!("[exit code={}]\n", code as i32);
     crate::proc::task::exit_current();
     0
 }

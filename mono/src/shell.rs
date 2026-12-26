@@ -118,6 +118,9 @@ pub fn run(input: *mut u8) {
             let n = proc::task::count();
             for i in 0..n {
                 let (id, st) = proc::task::get(i);
+                if st == 0 {
+                    continue; // free slot
+                }
                 puts(b"task \0".as_ptr());
                 putn(id as i32);
                 puts(b": \0".as_ptr());
@@ -125,14 +128,16 @@ pub fn run(input: *mut u8) {
                 puts(b"\n\0".as_ptr());
             }
         } else if cmd_is(s, b"ls") {
-            let mut names = [[0u8; 11]; 32];
-            let n = fat12::read_dir(names.as_mut_ptr(), 32);
-            if n == 0 {
-                puts(b"(no files / no disk)\n\0".as_ptr());
-            }
-            for i in 0..n {
-                print_83(&names[i]);
+            let mut empty = true;
+            let result = fat12::read_dir(|name| {
+                empty = false;
+                print_83(name);
                 puts(b"\n\0".as_ptr());
+            });
+            match result {
+                Ok(()) if empty => puts(b"(no files)\n\0".as_ptr()),
+                Ok(()) => {}
+                Err(e) => kprintf!("ls: {}\n", e.message()),
             }
         } else if cmd_is(s, b"cat") {
             let name = to_83(arg_of(s));
@@ -202,7 +207,7 @@ fn state_name(code: u8) -> *const u8 {
 }
 
 /// Print an 11-byte 8.3 name as "NAME.EXT".
-unsafe fn print_83(name: &[u8; 11]) {
+unsafe fn print_83(name: &[u8]) {
     for i in 0..8 {
         if name[i] != b' ' {
             let c = [name[i], 0];

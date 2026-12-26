@@ -217,24 +217,19 @@ fn find_file(root: &[u8], name: &[u8; 11]) -> Result<usize, FsError> {
     Ok(i)
 }
 
-/// List the root directory: fill up to `max` 11-byte 8.3 names, return the count.
-pub unsafe fn read_dir(out: *mut [u8; 11], max: usize) -> usize {
-    let root = match Volume::open().and_then(|v| v.load_root()) {
-        Ok(r) => r,
-        Err(_) => return 0,
-    };
-    let mut count = 0usize;
+/// List the root directory: pass each 11-byte 8.3 name to `sink`.
+pub unsafe fn read_dir(mut sink: impl FnMut(&[u8])) -> Result<(), FsError> {
+    let root = Volume::open()?.load_root()?;
     for e in root.chunks_exact(ENTRY) {
-        if e[0] == ENTRY_FREE || count >= max {
+        if e[0] == ENTRY_FREE {
             break;
         }
         if e[0] == ENTRY_DELETED || is_lfn(e) || e[0x0B] & ATTR_VOLUME != 0 {
             continue;
         }
-        (*out.add(count)).copy_from_slice(&e[..11]);
-        count += 1;
+        sink(&e[..11]);
     }
-    count
+    Ok(())
 }
 
 /// Read file `name` (an 11-byte 8.3 name, space-padded, e.g. b"HELLO   TXT")
