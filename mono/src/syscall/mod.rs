@@ -6,12 +6,16 @@
 
 use kcore::drivers::serial::{serial_write, serial_write_str};
 use kcore::libc::string::int_to_ascii;
+use kcore::mm::paging::user_range_ok;
 
 pub const SYS_WRITE: u32 = 1;
 pub const SYS_EXIT: u32 = 2;
 pub const SYS_GETPID: u32 = 3;
 pub const SYS_YIELD: u32 = 4;
 pub const SYS_SLEEP: u32 = 5;
+
+/// Returned in EAX when a call fails.
+pub const SYS_ERROR: u32 = u32::MAX;
 
 pub unsafe fn dispatch(num: u32, a1: u32, a2: u32, a3: u32) -> u32 {
     match num {
@@ -26,12 +30,16 @@ pub unsafe fn dispatch(num: u32, a1: u32, a2: u32, a3: u32) -> u32 {
             crate::proc::sleep(a1); // a1 = milliseconds
             0
         }
-        _ => u32::MAX, // unknown syscall
+        _ => SYS_ERROR, // unknown syscall
     }
 }
 
 /// write(fd, buf, len) — for now everything goes to the serial console.
+/// Fails without printing anything if the program can't read all of `buf`.
 unsafe fn sys_write(_fd: u32, buf: *const u8, len: usize) -> u32 {
+    if !user_range_ok(buf as u32, len, false) {
+        return SYS_ERROR;
+    }
     for i in 0..len {
         serial_write(*buf.add(i));
     }

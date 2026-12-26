@@ -42,6 +42,13 @@ saved `EAX`. Implemented calls: `write` (1), `exit` (2), `getpid` (3),
 `yield` (4), `sleep` (5). `getpid` shows the round trip — the program reads its
 pid from `EAX` and passes it to `exit`, so the kernel prints its own task id.
 
+A pointer argument is just a number the program chose. The handler runs in ring 0,
+so the page tables no longer stop it from reading kernel memory on the program's
+behalf. `paging::user_range_ok(ptr, len, write)` therefore checks that every page
+in the range is mapped with the User bit before `write` touches the buffer. A bad
+range returns `0xFFFFFFFF`. New calls that take a pointer need the same check, with
+`write = true` if the kernel fills the buffer.
+
 ### 3. Dropping to ring 3 (`enter_user_mode`)
 
 You can't just `jmp` to ring 3 — you return to it as if from an interrupt, with

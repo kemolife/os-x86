@@ -101,6 +101,29 @@ pub unsafe fn user_frame(dir_phys: u32, virt: u32) -> Option<u32> {
     }
 }
 
+/// Can the running program access all of `[ptr, ptr + len)` itself? System calls
+/// must check every user pointer with this first, because ring 0 can reach
+/// kernel memory that the program cannot. Pass `write` for buffers the kernel
+/// fills.
+pub unsafe fn user_range_ok(ptr: u32, len: usize, write: bool) -> bool {
+    if len == 0 {
+        return true;
+    }
+    let last = match ptr.checked_add(len as u32 - 1) {
+        Some(last) => last,
+        None => return false, // wraps around the address space
+    };
+    let dir: u32;
+    core::arch::asm!("mov {}, cr3", out(reg) dir, options(nostack, nomem));
+    for page in ptr >> 12..=last >> 12 {
+        let pte = user_pte(dir & !0xFFF, page << 12);
+        if pte == 0 || (write && pte & PAGE_WRITE == 0) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Free a user address space: its user page tables, the frames they map, and
 /// the directory itself. The shared kernel page tables (the first
 /// IDENTITY_TABLES entries) are left alone. Must be called from the kernel
