@@ -5,6 +5,7 @@
 //! below 1MB — which holds the BIOS area, the kernel, the bitmap itself, and
 //! the bump heap — is reserved; frames are only handed out from extended RAM.
 
+use crate::cpu::interrupts::without_interrupts;
 use crate::mm::e820;
 
 pub const FRAME_SIZE: usize = 4096;
@@ -86,6 +87,10 @@ pub unsafe fn init() {
 
 /// Allocate one physical frame; returns its physical base address.
 pub unsafe fn alloc_frame() -> Option<u64> {
+    without_interrupts(|| take_frame())
+}
+
+unsafe fn take_frame() -> Option<u64> {
     for i in 0..TOTAL_FRAMES {
         if !is_used(i) {
             mark_used(i);
@@ -98,6 +103,10 @@ pub unsafe fn alloc_frame() -> Option<u64> {
 
 /// Allocate `n` contiguous frames; returns the physical base of the run.
 pub unsafe fn alloc_contiguous(n: usize) -> Option<u64> {
+    without_interrupts(|| take_contiguous(n))
+}
+
+unsafe fn take_contiguous(n: usize) -> Option<u64> {
     if n == 0 {
         return None;
     }
@@ -126,10 +135,12 @@ pub unsafe fn alloc_contiguous(n: usize) -> Option<u64> {
 /// Return a frame to the pool. `addr` must be 4KB-aligned and previously allocated.
 pub unsafe fn free_frame(addr: u64) {
     let i = frame_index(addr);
-    if i < TOTAL_FRAMES && is_used(i) {
-        mark_free(i);
-        FREE_FRAMES += 1;
-    }
+    without_interrupts(|| {
+        if i < TOTAL_FRAMES && is_used(i) {
+            mark_free(i);
+            FREE_FRAMES += 1;
+        }
+    });
 }
 
 pub unsafe fn total_frames() -> usize {

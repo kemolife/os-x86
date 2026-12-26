@@ -7,15 +7,22 @@
 //! by freshly allocated physical frames mapped USER-accessible. So two programs
 //! can't see each other's memory or the kernel's.
 
-use alloc::vec;
+use alloc::vec::Vec;
 use kcore::cpu::gdt::enter_user_mode;
 use crate::fs::fat12;
 use kcore::mm::{paging, pmm};
 
 const USER_STACK_ADDR: u32 = 0x5000_0000;
-const USER_STACK_TOP: u32 = USER_STACK_ADDR + 0x1000; // one page
+const USER_STACK_TOP: u32 = USER_STACK_ADDR + FRAME; // one page
+/// Segments must load above the kernel's identity map and demand-paging window
+/// (whose page tables are shared by every program) and below the user stack.
+const USER_BASE: u32 = paging::GROW_TOP;
+const MAX_FILE: usize = 64 * 1024;
 const PT_LOAD: u32 = 1;
 const FRAME: u32 = 4096;
+
+const INVALID: &str = "not a valid ELF32 program";
+const NO_MEMORY: &str = "out of memory";
 
 fn u16le(b: &[u8], o: usize) -> u32 {
     b[o] as u32 | (b[o + 1] as u32) << 8
@@ -25,67 +32,100 @@ fn u32le(b: &[u8], o: usize) -> u32 {
 }
 
 /// Load and run `name` (an 11-byte 8.3 name). On success this enters ring 3 in
-/// the program's own address space and never returns; returns `false` if the
-/// file is missing or not a valid ELF32 executable.
-pub unsafe fn exec(name: &[u8; 11]) -> bool {
-    let mut buf = vec![0u8; 64 * 1024];
-    let n = match fat12::read_file(name, &mut buf) {
-        Ok(n) => n,
-        Err(e) => {
-            kcore::kprintf!("run: {}\n", e.message());
-            return false;
-        }
+/// the program's own address space and never returns; on failure it returns the
+/// reason, with everything it allocated freed.
+pub unsafe fn exec(name: &[u8; 11]) -> &'static str {
+    let (dir, entry) = match load(name) {
+        Ok(program) => program,
+        Err(reason) => return reason,
     };
-    if n < 52 || buf[0] != 0x7F || buf[1] != b'E' || buf[2] != b'L' || buf[3] != b'F' {
-        return false;
+    // Bind the address space to this task, activate it, and drop to ring 3.
+    // Nothing on this stack is ever dropped after this point, so `load` must
+    // have released its file buffer already.
+    crate::proc::task::set_current_page_dir(dir);
+    paging::switch_address_space(dir);
+    enter_user_mode(entry, USER_STACK_TOP)
+}
+
+/// Build an address space for the program. Returns (page directory, entry point).
+unsafe fn load(name: &[u8; 11]) -> Result<(u32, u32), &'static str> {
+    let mut buf: Vec<u8> = Vec::new();
+    buf.try_reserve_exact(MAX_FILE).map_err(|_| NO_MEMORY)?;
+    buf.resize(MAX_FILE, 0);
+    let n = fat12::read_file(name, &mut buf).map_err(|e| e.message())?;
+    let elf = &buf[..n];
+
+    if elf.len() < 52 || elf[..4] != *b"\x7fELF" {
+        return Err(INVALID);
     }
+    let entry = u32le(elf, 0x18);
 
-    let entry = u32le(&buf, 0x18);
-    let phoff = u32le(&buf, 0x1C) as usize;
-    let phentsize = u16le(&buf, 0x2A) as usize;
-    let phnum = u16le(&buf, 0x2C) as usize;
-
-    // Build a new address space for this program.
     let dir = paging::new_address_space();
+    match map_program(elf, dir) {
+        Ok(()) => Ok((dir, entry)),
+        Err(reason) => {
+            paging::free_address_space(dir);
+            Err(reason)
+        }
+    }
+}
+
+/// Map every PT_LOAD segment and the user stack into `dir`.
+unsafe fn map_program(elf: &[u8], dir: u32) -> Result<(), &'static str> {
+    let phoff = u32le(elf, 0x1C) as usize;
+    let phentsize = u16le(elf, 0x2A) as usize;
+    let phnum = u16le(elf, 0x2C) as usize;
 
     for i in 0..phnum {
-        let ph = phoff + i * phentsize;
-        if u32le(&buf, ph) != PT_LOAD {
+        let ph = phoff.checked_add(i * phentsize).ok_or(INVALID)?;
+        let ph = elf.get(ph..).and_then(|t| t.get(..32)).ok_or(INVALID)?;
+        if u32le(ph, 0) != PT_LOAD {
             continue;
         }
-        let off = u32le(&buf, ph + 0x04) as usize;
-        let vaddr = u32le(&buf, ph + 0x08);
-        let filesz = u32le(&buf, ph + 0x10) as usize;
-        let memsz = u32le(&buf, ph + 0x14) as usize;
+        let off = u32le(ph, 0x04) as usize;
+        let vaddr = u32le(ph, 0x08);
+        let filesz = u32le(ph, 0x10) as usize;
+        let memsz = u32le(ph, 0x14);
+        let data = elf.get(off..).and_then(|d| d.get(..filesz)).ok_or(INVALID)?;
+        let end = vaddr.checked_add(memsz).ok_or(INVALID)?;
+        if filesz > memsz as usize || vaddr < USER_BASE || end > USER_STACK_ADDR {
+            return Err(INVALID);
+        }
 
-        // Map and fill one page at a time across [vaddr, vaddr+memsz).
+        // Map and fill one page at a time across [vaddr, end).
         let mut page = vaddr & !(FRAME - 1);
-        let end = vaddr + memsz as u32;
         while page < end {
-            let frame = pmm::alloc_frame().expect("no frame for user segment") as u32;
-            // Frames come from low RAM, so they're identity-mapped in the kernel
-            // space we're currently in — fill them via their physical address.
-            core::ptr::write_bytes(frame as *mut u8, 0, FRAME as usize);
-            let mut b = 0u32;
-            while b < FRAME {
-                let va = page + b;
-                if va >= vaddr && (va - vaddr) < filesz as u32 {
-                    *((frame + b) as *mut u8) = buf[off + (va - vaddr) as usize];
-                }
-                b += 1;
+            let frame = user_page(dir, page)?;
+            // Part of the file data that falls in this page.
+            let from = vaddr.max(page);
+            let to = (vaddr + filesz as u32).min(page + FRAME);
+            if from < to {
+                core::ptr::copy_nonoverlapping(
+                    data.as_ptr().add((from - vaddr) as usize),
+                    (frame + (from - page)) as *mut u8,
+                    (to - from) as usize,
+                );
             }
-            paging::map_user_page(dir, page, frame);
             page += FRAME;
         }
     }
 
-    // User stack: one fresh user-mapped page.
-    let stack_frame = pmm::alloc_frame().expect("no frame for user stack") as u32;
-    core::ptr::write_bytes(stack_frame as *mut u8, 0, FRAME as usize);
-    paging::map_user_page(dir, USER_STACK_ADDR, stack_frame);
+    user_page(dir, USER_STACK_ADDR).map(|_| ())
+}
 
-    // Bind the address space to this task, activate it, and drop to ring 3.
-    crate::proc::task::set_current_page_dir(dir);
-    paging::switch_address_space(dir);
-    enter_user_mode(entry, USER_STACK_TOP);
+/// Frame backing the user page `virt`, allocated zero-filled on first use. Two
+/// segments may share a page, so an existing frame is kept.
+unsafe fn user_page(dir: u32, virt: u32) -> Result<u32, &'static str> {
+    if let Some(frame) = paging::user_frame(dir, virt) {
+        return Ok(frame);
+    }
+    let frame = pmm::alloc_frame().ok_or(NO_MEMORY)? as u32;
+    // We fill frames through the identity map, so they have to be inside it.
+    if frame >= paging::IDENTITY_TOP {
+        pmm::free_frame(frame as u64);
+        return Err(NO_MEMORY);
+    }
+    core::ptr::write_bytes(frame as *mut u8, 0, FRAME as usize);
+    paging::map_user_page(dir, virt, frame);
+    Ok(frame)
 }

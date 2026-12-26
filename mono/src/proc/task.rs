@@ -152,13 +152,20 @@ unsafe fn alloc_slot() -> Option<usize> {
     None
 }
 
-/// Create a kernel thread that begins executing `entry`.
-pub unsafe fn spawn(entry: extern "C" fn()) {
+/// Create a kernel thread that begins executing `entry`. Returns false if the
+/// task table or the heap is full.
+pub unsafe fn spawn(entry: extern "C" fn()) -> bool {
+    let stack = kmalloc(STACK_SIZE) as u32;
+    if stack == 0 {
+        return false;
+    }
     let slot = match alloc_slot() {
         Some(s) => s,
-        None => return,
+        None => {
+            kfree(stack as *mut u8);
+            return false;
+        }
     };
-    let stack = kmalloc(STACK_SIZE) as u32;
     let mut sp = (stack + STACK_SIZE as u32) as *mut u32;
 
     // Hand-craft the frame that `switch_context` will unwind into:
@@ -186,6 +193,7 @@ pub unsafe fn spawn(entry: extern "C" fn()) {
         wake_tick: 0,
     };
     NEXT_ID += 1;
+    true
 }
 
 /// Free the resources of any Finished task that isn't the current one. Runs in

@@ -16,6 +16,9 @@ const PAGE_USER: u32 = 1 << 2; // accessible from ring 3
 /// bitmap, the bump heap, VGA, and the first slice of extended RAM).
 const IDENTITY_TABLES: usize = 4;
 
+/// End of the identity map. The kernel can only reach frames below this.
+pub const IDENTITY_TOP: u32 = (IDENTITY_TABLES as u32) << 22;
+
 static mut PAGE_DIR: *mut u32 = core::ptr::null_mut();
 
 pub unsafe fn init() {
@@ -78,6 +81,26 @@ pub unsafe fn map_user_page(dir_phys: u32, virt: u32, phys: u32) {
     *table.add(ti) = (phys & !0xFFF) | PAGE_PRESENT | PAGE_WRITE | PAGE_USER;
 }
 
+/// Page-table entry for `virt` in the address space `dir_phys`, or 0 if it is
+/// not mapped for ring 3.
+unsafe fn user_pte(dir_phys: u32, virt: u32) -> u32 {
+    const NEED: u32 = PAGE_PRESENT | PAGE_USER;
+    let pde = *(dir_phys as *const u32).add((virt >> 22) as usize);
+    if pde & NEED != NEED {
+        return 0;
+    }
+    let pte = *((pde & !0xFFF) as *const u32).add(((virt >> 12) & 0x3FF) as usize);
+    if pte & NEED == NEED { pte } else { 0 }
+}
+
+/// Physical frame behind the user page `virt`, if it is mapped.
+pub unsafe fn user_frame(dir_phys: u32, virt: u32) -> Option<u32> {
+    match user_pte(dir_phys, virt) {
+        0 => None,
+        pte => Some(pte & !0xFFF),
+    }
+}
+
 /// Free a user address space: its user page tables, the frames they map, and
 /// the directory itself. The shared kernel page tables (the first
 /// IDENTITY_TABLES entries) are left alone. Must be called from the kernel
@@ -126,7 +149,7 @@ pub unsafe fn fault_address() -> u32 {
 /// Demand-paging window: faults here are satisfied by mapping a fresh frame.
 /// It sits just above the identity-mapped region.
 const GROW_BASE: u32 = 0x0100_0000; // 16MB
-const GROW_TOP: u32 = 0x0200_0000; // 32MB
+pub const GROW_TOP: u32 = 0x0200_0000; // 32MB
 
 /// Map one 4KB page `virt` -> `phys`, creating the page table if needed.
 pub unsafe fn map_page(virt: u32, phys: u32, flags: u32) {

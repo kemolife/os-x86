@@ -85,9 +85,8 @@ unsafe fn to_83(name: *const u8) -> [u8; 11] {
 extern "C" fn exec_launcher() {
     unsafe {
         let name = PENDING_EXEC; // copy out of the static before borrowing
-        if !elf::exec(&name) {
-            serial_write_str(b"run: program not found\n\0".as_ptr());
-        }
+        let reason = elf::exec(&name); // returns only on failure
+        kprintf!("run: {}\n", reason);
         proc::task::exit_current();
     }
 }
@@ -161,8 +160,11 @@ pub fn run(input: *mut u8) {
             }
         } else if cmd_is(s, b"run") {
             PENDING_EXEC = to_83(arg_of(s));
-            proc::spawn(exec_launcher);
-            puts(b"run: launched\n\0".as_ptr());
+            if proc::spawn(exec_launcher) {
+                puts(b"run: launched\n\0".as_ptr());
+            } else {
+                puts(b"run: too many tasks or out of memory\n\0".as_ptr());
+            }
         } else if cmd_is(s, b"uptime") {
             putn((timer::ticks() / timer::TIMER_HZ) as i32);
             puts(b"s\n\0".as_ptr());

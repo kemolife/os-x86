@@ -115,14 +115,17 @@ foundation for running real programs.
 The built-in program above is compiled into the kernel. The **ELF loader**
 (`mono/src/fs/elf.rs`) runs a *separately built* program off the FAT12 disk:
 
-1. `fat12::read_file("INIT.ELF")` reads the file into a buffer.
+1. `fat12::read_file("INIT.ELF")` reads the file into a heap buffer (64KB limit).
 2. Check the `\x7fELF` magic; read the entry point and the program-header table.
+   Segments outside the file, or outside the user address range, are rejected.
 3. For each `PT_LOAD` segment, copy `filesz` bytes from the file to its virtual
    address and zero-fill the rest (`memsz - filesz`, the `.bss`).
-4. `enter_user_mode(entry, stack)` — run it at ring 3.
+4. Free the file buffer. The next step never returns, so anything still owned by
+   the loader would leak.
+5. `enter_user_mode(entry, stack)` — run it at ring 3.
 
-The user program (`user/program.asm`) is a freestanding ELF32 linked at 4MB
-(inside the user-accessible identity map). Build + run it:
+The user program (`user/program.asm`) is a freestanding ELF32 linked at
+`0x40000000`. Build + run it:
 
 ```bash
 docker run --rm --platform=linux/amd64 -v "$(pwd)":/os -w /os os-x86 bash -c '
